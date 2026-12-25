@@ -1,9 +1,9 @@
 import requests
 import os
 
+from telegram_ortak import telegram_gonder, temiz
+
 # GITHUB SECRETS ÜZERİNDEN GELEN VERİLER
-TOKEN = os.environ.get("TG_TOKEN")
-CHAT_ID = os.environ.get("TG_CHAT_ID")
 HAFIZA_DOSYASI = "hafiza_gamerpower.txt"
 
 def hafiza_oku():
@@ -18,30 +18,6 @@ def hafiza_yaz(yeni_id):
     with open(HAFIZA_DOSYASI, "a") as f:
         f.write(f"{yeni_id}\n")
 
-def telegram_gonder(mesaj, resim_url=None):
-    """Telegram üzerinden bildirim gönderir (Resimli veya resimsiz)."""
-    if not TOKEN or not CHAT_ID:
-        print("Hata: Token veya Chat ID eksik!")
-        return
-    try:
-        if resim_url:
-            url = f"https://api.telegram.org/bot{TOKEN}/sendPhoto"
-            payload = {
-                "chat_id": CHAT_ID,
-                "photo": resim_url,
-                "caption": mesaj,
-                "parse_mode": "Markdown"
-            }
-        else:
-            url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
-            payload = {
-                "chat_id": CHAT_ID,
-                "text": mesaj,
-                "parse_mode": "Markdown"
-            }
-        requests.post(url, json=payload, timeout=10)
-    except Exception as e:
-        print(f"Telegram Hatası: {e}")
 
 def firsatlari_tara():
     """GamerPower API üzerinden PC fırsatlarını kontrol eder."""
@@ -56,8 +32,7 @@ def firsatlari_tara():
         if response.status_code == 200:
             data = response.json()
             
-            # Sadece en yeni 5 fırsata bakmak yeterli (Gereksiz trafik yaratmayalım)
-            for item in data[:5]:
+            for item in reversed(data[:15]):
                 if item.get("status") == "Active":
                     oyun_id = str(item.get("id"))
                     
@@ -70,19 +45,19 @@ def firsatlari_tara():
                         resim = item.get("thumbnail")
                         
                         mesaj = (
-                            f"🚨 *YENİ BEDAVA OYUN!* 🚨\n\n"
-                            f"🎮 *{baslik}*\n"
-                            f"🏢 Platform: {platformlar}\n"
-                            f"💰 Değeri: {deger}\n\n"
-                            f"[👉 Hemen Kap]({link})"
+                            f"🚨 <b>YENİ BEDAVA OYUN!</b> 🚨\n\n"
+                            f"🎮 <b>{temiz(baslik)}</b>\n"
+                            f"🏢 Platform: {temiz(platformlar)}\n"
+                            f"💰 Değeri: {temiz(deger)}\n\n"
+                            f"<a href=\"{temiz(link)}\">👉 Hemen Kap</a>"
                         )
                         
-                        telegram_gonder(mesaj, resim)
-                        print(f"Yeni fırsat gönderildi: {baslik}")
-                        
-                        # Hafızaya ekle
-                        hafiza_yaz(oyun_id)
-                        eski_idler.append(oyun_id)
+                        if telegram_gonder(mesaj, resim):
+                            print(f"Yeni fırsat gönderildi: {baslik}")
+                            hafiza_yaz(oyun_id)
+                            eski_idler.append(oyun_id)
+                        else:
+                            print(f"ULAŞMADI, tekrar denenecek: {baslik}")
                     else:
                         print(f"Eski fırsat, atlanıyor: {item.get('title')}")
         else:

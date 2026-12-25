@@ -2,8 +2,8 @@ import requests
 from bs4 import BeautifulSoup
 import os
 
-TOKEN = os.environ.get("TG_TOKEN")
-CHAT_ID = os.environ.get("TG_CHAT_ID")
+from telegram_ortak import telegram_gonder, temiz
+
 HAFIZA_DOSYASI = "hafiza_eurogamer.txt"
 
 def hafiza_oku():
@@ -15,13 +15,6 @@ def hafiza_yaz(veri):
     with open(HAFIZA_DOSYASI, "a") as f:
         f.write(f"{veri}\n")
 
-def telegram_gonder(mesaj):
-    if not TOKEN or not CHAT_ID: return
-    try:
-        url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
-        payload = {"chat_id": CHAT_ID, "text": mesaj, "parse_mode": "Markdown"}
-        requests.post(url, json=payload, timeout=10)
-    except: pass
 
 def haberleri_kontrol_et():
     url = "https://www.eurogamer.net/feed/news"
@@ -35,7 +28,7 @@ def haberleri_kontrol_et():
             soup = BeautifulSoup(response.content, "xml")
             haberler = soup.find_all("entry") or soup.find_all("item")
             
-            for haber in haberler[:10]:
+            for haber in reversed(haberler[:25]):
                 try:
                     haberi_id = (haber.find("id") or haber.find("guid") or haber.find("link")).text.strip()
                     baslik = haber.find("title").text.strip()
@@ -44,12 +37,17 @@ def haberleri_kontrol_et():
                         link_tag = haber.find("link")
                         link = link_tag.get("href") if link_tag.has_attr("href") else link_tag.text
                         
-                        mesaj = f"📰 *YENİ HABER (Eurogamer)*\n\n*{baslik}*\n\n[Oku]({link})"
-                        telegram_gonder(mesaj)
-                        print(f"YENİ: {baslik}")
-                        
-                        hafiza_yaz(haberi_id)
-                        eski_haberler.append(haberi_id)
+                        mesaj = (
+                            f"📰 <b>YENİ HABER (Eurogamer)</b>\n\n"
+                            f"<b>{temiz(baslik)}</b>\n\n"
+                            f"<a href=\"{temiz(link)}\">Oku</a>"
+                        )
+                        if telegram_gonder(mesaj):
+                            print(f"YENİ: {baslik}")
+                            hafiza_yaz(haberi_id)
+                            eski_haberler.append(haberi_id)
+                        else:
+                            print(f"ULAŞMADI, tekrar denenecek: {baslik}")
                     else:
                         # LOGLARA EKLEDİK: Artık neyi geçtiğini göreceksin
                         print(f"Eski haber, geçiliyor: {baslik[:50]}...")

@@ -1,11 +1,14 @@
-import requests
 import os
+from datetime import datetime, timedelta, timezone
+
+import requests
+
+from telegram_ortak import telegram_gonder, temiz
 
 # GITHUB SECRETS ÜZERİNDEN GELEN VERİLER
-TOKEN = os.environ.get("TG_TOKEN")
-CHAT_ID = os.environ.get("TG_CHAT_ID")
 YOUTUBE_API_KEY = os.environ.get("YOUTUBE_API_KEY") 
 HAFIZA_DOSYASI = "hafiza_youtube.txt"
+SON_SAAT = 48  # Bu kadar saat içinde yayınlanan bütün videolara bakılır
 
 # KESİN VE DOĞRULANMIŞ KANAL ID'LERİ (ESKİLER VE YENİLER BİR ARADA)
 KANALLAR = {
@@ -54,19 +57,6 @@ def hafiza_yaz(video_id):
     with open(HAFIZA_DOSYASI, "a") as f:
         f.write(f"{video_id}\n")
 
-def telegram_gonder(mesaj):
-    """Telegram üzerinden bildirim gönderir."""
-    if not TOKEN or not CHAT_ID: return
-    url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
-    payload = {
-        "chat_id": CHAT_ID,
-        "text": mesaj,
-        "parse_mode": "Markdown",
-        "disable_web_page_preview": False
-    }
-    try:
-        requests.post(url, json=payload, timeout=10)
-    except: pass
 
 def get_uploads_playlist_id(kanal_id):
     """
@@ -100,48 +90,57 @@ def get_uploads_playlist_id(kanal_id):
             
         return data['items'][0]['contentDetails']['relatedPlaylists']['uploads']
     except Exception as e:
-        print(f"Playlist ID Bulma Hatası: {e}")
+        print(f"Playlist ID Bulma Hatası: {type(e).__name__}")
         return None
 
+def en_iyi_kapak(snippet):
+    kapaklar = snippet.get("thumbnails", {})
+    for boy in ("maxres", "standard", "high", "medium", "default"):
+        if boy in kapaklar:
+            return kapaklar[boy]["url"]
+    return None
+
 def son_videolari_getir(kanal_adi, kanal_id):
-    # Önce doğru playlist ID'sini buluyoruz
+    """Son SON_SAAT saatte yayınlanan videoları eskiden yeniye döndürür."""
     uploads_id = get_uploads_playlist_id(kanal_id)
-    
     if not uploads_id:
         print(f"Hata: {kanal_adi} için liste bulunamadı.")
         return []
-    
+
     url = "https://www.googleapis.com/youtube/v3/playlistItems"
     params = {
         "key": YOUTUBE_API_KEY,
         "playlistId": uploads_id,
-        "part": "snippet",
-        "maxResults": 5  # DÜZELTİLDİ: ARTIK SADECE 1 DEĞİL, SON 5 VİDEOYA BAKIYOR
+        "part": "snippet,contentDetails",
+        "maxResults": 50  # 5 ile 50 arasında kota farkı yok
     }
-    
     try:
-        response = requests.get(url, params=params, timeout=15)
-        data = response.json()
-        
+        data = requests.get(url, params=params, timeout=15).json()
         if "error" in data:
             print(f"API Hatası ({kanal_adi}): {data['error']['message']}")
             return []
-            
-        items = data.get("items", [])
+
+        sinir = datetime.now(timezone.utc) - timedelta(hours=SON_SAAT)
         videolar = []
-        
-        # Listeyi tersine çeviriyoruz (reversed) ki eski videoyu önce, en yenisini en son atsın
-        for item in reversed(items):
+        for item in data.get("items", []):
+            tarih = item["contentDetails"].get("videoPublishedAt")
+            if not tarih:  # gizli ya da silinmiş video
+                continue
+            tarih = datetime.fromisoformat(tarih.replace("Z", "+00:00"))
+            if tarih < sinir:
+                continue
             snippet = item["snippet"]
             v_id = snippet["resourceId"]["videoId"]
             videolar.append({
                 "id": v_id,
                 "baslik": snippet["title"],
-                "link": f"https://www.youtube.com/watch?v={v_id}"
+                "link": f"https://www.youtube.com/watch?v={v_id}",
+                "kapak": en_iyi_kapak(snippet),
+                "tarih": tarih
             })
-        return videolar
+        return sorted(videolar, key=lambda v: v["tarih"])
     except Exception as e:
-        print(f"Hata ({kanal_adi}): {e}")
+        print(f"Hata ({kanal_adi}): {type(e).__name__}")
         return []
 
 def videolari_kontrol_et():
@@ -150,22 +149,28 @@ def videolari_kontrol_et():
         return
 
     eski_videolar = hafiza_oku()
-    
+    gonderilen = ulasmayan = 0
+
     for kanal_adi, kanal_id in KANALLAR.items():
         print(f"Kontrol ediliyor: {kanal_adi}...")
-        videolar = son_videolari_getir(kanal_adi, kanal_id)
-        
-        # Çekilen 5 videoyu sırayla kontrol et
-        for video in videolar:
-            if video["id"] not in eski_videolar:
-                mesaj = f"▶️ *YENİ VİDEO! ({kanal_adi})*\n\n*{video['baslik']}*\n\n[İzle]({video['link']})"
-                telegram_gonder(mesaj)
-                print(f"--> GÖNDERİLDİ: {video['baslik']}")
-                
+        for video in son_videolari_getir(kanal_adi, kanal_id):
+            if video["id"] in eski_videolar:
+                continue
+            mesaj = (
+                f"▶️ <b>YENİ VİDEO! ({temiz(kanal_adi)})</b>\n\n"
+                f"<b>{temiz(video['baslik'])}</b>\n\n"
+                f"<a href=\"{temiz(video['link'])}\">İzle</a>"
+            )
+            # Yalnızca gerçekten ulaşan video hafızaya yazılır, kalan sonraki turda denenir
+            if telegram_gonder(mesaj, video["kapak"]):
                 hafiza_yaz(video["id"])
                 eski_videolar.add(video["id"])
+                gonderilen += 1
+                print(f"--> GÖNDERİLDİ: {video['baslik']}")
             else:
-                print(f"Zaten kayıtlı: {video['baslik'][:40]}...")
+                ulasmayan += 1
+                print(f"--> ULAŞMADI, tekrar denenecek: {video['baslik']}")
+    print(f"Bitti: {gonderilen} gönderildi, {ulasmayan} ulaşmadı.")
 
 if __name__ == "__main__":
     videolari_kontrol_et()

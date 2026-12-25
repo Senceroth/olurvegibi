@@ -2,19 +2,27 @@ name: Topyekun Takip Sistemi
 
 on:
   schedule:
-    - cron: '*/15 * * * *' # Her 15 dakikada bir çalışır
+    - cron: '7,22,37,52 * * * *' # 15 dakikada bir istenir; GitHub yoğunken seyrekleştirebilir
   workflow_dispatch: # Manuel çalıştırma butonu
 
 # İZİNLER: Botun hafıza dosyalarını (.txt) depoya geri yazabilmesi için şarttır
 permissions:
   contents: write
 
+# İki çalışma üst üste binmesin (hafıza kaydı çakışmasın)
+concurrency:
+  group: takip-botu
+  cancel-in-progress: false
+
 jobs:
   calistir:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Depoyu Çek
         uses: actions/checkout@v4 # v3 -> v4 güncellendi (Node.js uyarısı için)
+        with:
+          ref: main # Sırada bekleyen çalışma da en güncel hafızayı okusun
 
       - name: Python Kur
         uses: actions/setup-python@v5 # v4 -> v5 güncellendi (Node.js uyarısı için)
@@ -33,6 +41,7 @@ jobs:
 
       # --- 2. BOT: EUROGAMER (HABERLER) ---
       - name: 2. Haber Botu (Eurogamer)
+        if: ${{ !cancelled() }}
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
@@ -40,6 +49,8 @@ jobs:
 
       # --- 3. BOT: YOUTUBE (VİDEOLAR) ---
       - name: 3. Video Botu (YouTube)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20 # Süre dolsa bile hafıza kaydedilir
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
@@ -48,8 +59,9 @@ jobs:
 
       # --- HAFIZAYI KAYDET (GİT PUSH) ---
       - name: Hafızayı Güncelle
+        if: ${{ !cancelled() }}
         run: |
           git config --global user.name 'Takip Botu'
           git config --global user.email 'bot@actions.github.com'
           git add *.txt || echo "Ekleyecek yeni hafıza dosyası yok"
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Bot hafızası güncellendi" && git push)
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Bot hafızası güncellendi" && git pull --rebase && git push)
