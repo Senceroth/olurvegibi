@@ -37,7 +37,6 @@ KANALLAR = {
     "Nookrium": "@Nookrium",
     "Kaiffu": "@Kaiffu",
     "Jacob Forster": "@JacobForster",
-    "Ben the Human": "@BenoutofContext",
     "Fisk": "@Fisk",
     "SuperJoshua06": "@SuperJoshua06",
     "Orbital Potato": "@orbitalpotato",
